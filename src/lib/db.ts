@@ -1,11 +1,5 @@
 import mongoose from "mongoose";
 
-const MONGODB_URI = process.env.MONGODB_URI;
-
-if (!MONGODB_URI) {
-  throw new Error("❌ Please define MONGODB_URI in your environment variables.");
-}
-
 declare global {
   var mongooseCache: {
     conn: typeof mongoose | null;
@@ -20,6 +14,12 @@ if (!cached) {
 }
 
 export async function connectToDatabase(): Promise<typeof mongoose> {
+  const MONGODB_URI = process.env.MONGODB_URI;
+
+  if (!MONGODB_URI) {
+    throw new Error("❌ Please define MONGODB_URI in your environment variables.");
+  }
+
   // 1. Return cached active connection immediately
   if (cached.conn && cached.conn.connection.readyState === 1) {
     return cached.conn;
@@ -37,7 +37,7 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
     };
 
     cached.promise = mongoose
-      .connect(MONGODB_URI as string, opts)
+      .connect(MONGODB_URI, opts)
       .then((m) => {
         return m;
       })
