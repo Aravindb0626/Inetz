@@ -60,19 +60,25 @@ async function run() {
   await mongoose.connect(MONGODB_URI, { dbName: "internship" });
   const collection = mongoose.connection.db.collection("blogs");
 
-  const deleted = await collection.deleteMany({});
-  console.log(`Deleted ${deleted.deletedCount} previous blog document(s).`);
+  const existing = await collection.findOne({ slug: FIRST_BLOG_POST.slug });
+  if (existing) {
+    console.log(
+      `First blog post already exists (_id: ${existing._id}). All existing blog documents were preserved.`
+    );
+  } else {
+    const now = new Date();
+    const doc = {
+      ...FIRST_BLOG_POST,
+      date: new Date(FIRST_BLOG_POST.date),
+      createdAt: now,
+      updatedAt: now,
+    };
 
-  const now = new Date();
-  const doc = {
-    ...FIRST_BLOG_POST,
-    date: new Date(FIRST_BLOG_POST.date),
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  const result = await collection.insertOne(doc);
-  console.log(`Inserted first blog post with _id: ${result.insertedId}`);
+    const result = await collection.insertOne(doc);
+    console.log(
+      `Inserted first blog post with _id: ${result.insertedId} without deleting existing blogs.`
+    );
+  }
 
   await mongoose.disconnect();
 }

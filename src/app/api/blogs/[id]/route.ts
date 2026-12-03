@@ -1,28 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { connectToDatabase } from "@/lib/db";
 import { Blog } from "@/models/Blog";
-import { v2 as cloudinary } from "cloudinary";
-import { estimateReadTime, slugifyBlogTitle } from "@/lib/blog-content";
+import {
+  estimateReadTime,
+  looksLikeHtml,
+  sanitizeBlogHtml,
+  slugifyBlogTitle,
+} from "@/lib/blog-content";
+import { persistBlogImage } from "@/lib/blog-media.server";
+import { verifyAdminRequest } from "@/lib/admin-auth";
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
-
-async function maybeUploadImage(imageUrl: string): Promise<string> {
-  if (
-    imageUrl &&
-    imageUrl.startsWith("data:image") &&
-    process.env.CLOUDINARY_CLOUD_NAME &&
-    process.env.CLOUDINARY_API_KEY
-  ) {
-    const uploadResponse = await cloudinary.uploader.upload(imageUrl, {
-      folder: "inetz_journals",
-    });
-    return uploadResponse.secure_url;
+async function getUniqueSlugForUpdate(
+  baseRaw: string,
+  excludeId: string
+): Promise<string> {
+  const base = slugifyBlogTitle(baseRaw) || `blog-${Date.now()}`;
+  let candidate = base;
+  let counter = 2;
+  while (await Blog.exists({ slug: candidate, _id: { $ne: excludeId } })) {
+    candidate = `${base}-${counter}`;
+    counter++;
   }
-  return imageUrl;
+  return candidate;
 }
 
 export async function GET(
@@ -46,22 +46,34 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await verifyAdminRequest(req);
+    if (!auth.authorized) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
     const resolvedParams = await params;
     await connectToDatabase();
 
     const body = await req.json();
-    const imageUrl = await maybeUploadImage(body.image || "");
+    const imageUrl = await persistBlogImage(body.image || "");
 
     let galleryImages: string[] = Array.isArray(body.galleryImages)
       ? body.galleryImages
       : [];
     if (galleryImages.length > 0) {
-      galleryImages = await Promise.all(galleryImages.map(maybeUploadImage));
+      galleryImages = await Promise.all(galleryImages.map(persistBlogImage));
     }
 
     const title = String(body.title || "").trim();
-    const slug = String(body.slug || "").trim() || slugifyBlogTitle(title);
-    const content = String(body.content || "");
+    if (!title) {
+      return NextResponse.json({ error: "Title is required." }, { status: 400 });
+    }
+    const requestedSlug = String(body.slug || "").trim() || title;
+    const slug = await getUniqueSlugForUpdate(requestedSlug, resolvedParams.id);
+    const rawContent = String(body.content || "");
+    const content = looksLikeHtml(rawContent)
+      ? sanitizeBlogHtml(rawContent)
+      : rawContent;
     const readTime = String(body.readTime || "").trim() || estimateReadTime(content);
 
     const updatedBlog = await Blog.findByIdAndUpdate(
@@ -80,7 +92,7 @@ export async function PUT(
         readTime,
         date: body.date ? new Date(body.date) : new Date(),
         image: imageUrl,
-        mediaUrl: body.mediaUrl || imageUrl,
+        mediaUrl: body.mediaUrl ? await persistBlogImage(body.mediaUrl) : imageUrl,
         isFeatured: Boolean(body.isFeatured),
         isTrending: Boolean(body.isTrending),
         highlights: Array.isArray(body.highlights) ? body.highlights : [],
@@ -98,6 +110,10 @@ export async function PUT(
     if (!updatedBlog) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
+
+    revalidatePath("/blog");
+    revalidatePath(`/blog/${slug}`);
+
     return NextResponse.json(updatedBlog);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to update blog";
@@ -106,14 +122,25 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await verifyAdminRequest(req);
+    if (!auth.authorized) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
     const resolvedParams = await params;
     await connectToDatabase();
     const deleted = await Blog.findByIdAndDelete(resolvedParams.id);
     if (!deleted) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    revalidatePath("/blog");
+    if (deleted.slug) {
+      revalidatePath(`/blog/${deleted.slug}`);
+    }
+
     return NextResponse.json({ message: "Deleted successfully" });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to delete blog";

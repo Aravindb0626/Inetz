@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import Image from "next/image";
 import { X, ChevronLeft, ChevronRight } from "lucide-react";
+import { isLocalBlogAsset, resolveBlogImageSrc } from "@/lib/blog-image";
 
 interface LightboxProps {
   images: string[];
@@ -12,11 +13,20 @@ interface LightboxProps {
 }
 
 export default function ImageLightbox({ images, initialIndex = 0, isOpen, onClose }: LightboxProps) {
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const [offset, setOffset] = useState(0);
+  const [prevKey, setPrevKey] = useState(`${isOpen}-${initialIndex}`);
+  const currentKey = `${isOpen}-${initialIndex}`;
+  if (currentKey !== prevKey) {
+    setPrevKey(currentKey);
+    setOffset(0);
+  }
+
+  const currentIndex = images.length
+    ? (((initialIndex + offset) % images.length) + images.length) % images.length
+    : 0;
 
   useEffect(() => {
     if (isOpen) {
-      setCurrentIndex(initialIndex);
       document.body.style.overflow = "hidden"; // Prevent scrolling behind modal
     } else {
       document.body.style.overflow = "";
@@ -24,18 +34,18 @@ export default function ImageLightbox({ images, initialIndex = 0, isOpen, onClos
     return () => {
       document.body.style.overflow = "";
     };
-  }, [isOpen, initialIndex]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handlePrevious = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setCurrentIndex((prev) => (prev === 0 ? images.length - 1 : prev - 1));
+    setOffset((prev) => prev - 1);
   };
 
   const handleNext = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setCurrentIndex((prev) => (prev === images.length - 1 ? 0 : prev + 1));
+    setOffset((prev) => prev + 1);
   };
 
   return (
@@ -58,9 +68,10 @@ export default function ImageLightbox({ images, initialIndex = 0, isOpen, onClos
 
       <div className="relative w-full h-full max-w-6xl max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
         <Image 
-          src={images[currentIndex]} 
+          src={resolveBlogImageSrc(images[currentIndex])} 
           alt={`Gallery Image ${currentIndex + 1}`} 
           fill 
+          unoptimized={!isLocalBlogAsset(resolveBlogImageSrc(images[currentIndex]))}
           className="object-contain drop-shadow-2xl" 
           quality={100}
         />
